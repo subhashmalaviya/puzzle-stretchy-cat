@@ -88,6 +88,7 @@ class MultiplayerService {
   }
 
   private initMQTT(roomId: string, onConnected?: () => void) {
+    this.closeSSE();
     this.closeMQTT();
     const topic = this.getRoomTopic(roomId);
     this.currentTopic = topic;
@@ -126,6 +127,37 @@ class MultiplayerService {
     } catch (e) {
       console.warn('MQTT initialization failed', e);
     }
+  }
+
+  private closeSSE() {
+    if (this.eventSource) {
+      try {
+        this.eventSource.close();
+      } catch {}
+      this.eventSource = null;
+    }
+  }
+
+  private initSSE(roomId: string) {
+    this.closeSSE();
+    if (typeof window === 'undefined' || typeof EventSource === 'undefined') return;
+    try {
+      const es = new EventSource(`/api/rooms/${encodeURIComponent(roomId.toUpperCase())}/stream`);
+      this.eventSource = es;
+      es.onmessage = (event) => {
+        if (!event.data) return;
+        try {
+          const msg = JSON.parse(event.data);
+          this.handleNetworkMessage(msg);
+        } catch {}
+      };
+      es.onerror = () => {
+        // Static deployments without a Node backend will 404/error on SSE; close quietly and rely on MQTT/BroadcastChannel
+        if (es.readyState === EventSource.CLOSED) {
+          this.closeSSE();
+        }
+      };
+    } catch {}
   }
 
   private closeMQTT() {
@@ -171,6 +203,7 @@ class MultiplayerService {
     }
 
     switch (type) {
+      case 'SYNC':
       case 'ROOM_STATE':
         if (room && room.id === this.room.id) {
           const wasWaiting = this.room.status === 'waiting';
@@ -249,12 +282,13 @@ class MultiplayerService {
 
       case 'START_MATCH':
         if (room && room.id === this.room.id) {
+          if (this.room.status === 'countdown' || this.room.status === 'playing') break;
           // Explicitly zero out all players' scores, stage, and level upon match start/restart
           const resetRoom: RoomState = {
             ...room,
             status: 'countdown',
             players: Object.fromEntries(
-              Object.entries(room.players).map(([id, p]) => [
+              (Object.entries(room.players) as [string, RoomPlayer][]).map(([id, p]) => [
                 id,
                 { ...p, status: 'playing', score: 0, stage: 1, level: 1 }
               ])
@@ -265,8 +299,9 @@ class MultiplayerService {
         }
         break;
 
+      case 'UPDATE':
       case 'PLAYER_UPDATE':
-        if (playerId && this.room.players[playerId] && updates) {
+        if (playerId && playerId !== this.profile.id && this.room.players[playerId] && updates) {
           const updatedRoom: RoomState = {
             ...this.room,
             players: {
@@ -285,6 +320,7 @@ class MultiplayerService {
 
       case 'MATCH_END':
         if (room && room.id === this.room.id) {
+          if (this.room.status === 'ended') break;
           this.applyRoomUpdate(room);
           this.notifyMatchEnd(endedBy || room.endedBy || 'A player', room);
         }
@@ -292,13 +328,14 @@ class MultiplayerService {
 
       case 'REMATCH':
         if (room && room.id === this.room.id) {
+          if (this.room.status === 'waiting') break;
           // Explicitly zero out all players' scores upon rematch
           const resetRoom: RoomState = {
             ...room,
             status: 'waiting',
             endedBy: undefined,
             players: Object.fromEntries(
-              Object.entries(room.players).map(([id, p]) => [
+              (Object.entries(room.players) as [string, RoomPlayer][]).map(([id, p]) => [
                 id,
                 {
                   ...p,
@@ -460,13 +497,17 @@ class MultiplayerService {
       }
     }, 3000);
 
-    // Also attempt local backend API if available
+    // Also attempt local backend API & SSE stream if available
     try {
       fetch('/api/rooms/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ roomId, player }),
-      }).catch(() => {});
+      })
+        .then((res) => {
+          if (res.ok) this.initSSE(roomId);
+        })
+        .catch(() => {});
     } catch {}
 
     try {
@@ -529,7 +570,7 @@ class MultiplayerService {
       };
       this.roomListeners.add(checkListener);
 
-      // Attempt local backend API fallback
+      // Attempt local backend API fallback + SSE stream
       fetch('/api/rooms/join', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -537,11 +578,14 @@ class MultiplayerService {
       })
         .then(res => res.json())
         .then(data => {
-          if (data && data.room && !resolved) {
-            resolved = true;
-            this.roomListeners.delete(checkListener);
-            this.applyRoomUpdate(data.room);
-            resolve(data.room);
+          if (data && data.room) {
+            this.initSSE(roomId);
+            if (!resolved) {
+              resolved = true;
+              this.roomListeners.delete(checkListener);
+              this.applyRoomUpdate(data.room);
+              resolve(data.room);
+            }
           }
         })
         .catch(() => {});
@@ -739,6 +783,7 @@ class MultiplayerService {
       }
     }
 
+    this.closeSSE();
     this.closeMQTT();
     this.room = null;
     this.prevRankings = [];

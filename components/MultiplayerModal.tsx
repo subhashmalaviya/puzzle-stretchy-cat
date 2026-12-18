@@ -125,7 +125,7 @@ const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   };
 
   const players: RoomPlayer[] = room 
-    ? Object.values(room.players).sort((a, b) => {
+    ? (Object.values(room.players) as RoomPlayer[]).sort((a, b) => {
         if (b.score !== a.score) return b.score - a.score;
         if (b.stage !== a.stage) return b.stage - a.stage;
         return b.level - a.level;

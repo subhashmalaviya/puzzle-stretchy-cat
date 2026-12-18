@@ -65,12 +65,26 @@ const GoogleRewardedAdModal: React.FC<GoogleRewardedAdModalProps> = ({
     }
   }, [isOpen]);
 
-  // Handle start watching ad
-  const handleStartWatching = () => {
-    setPhase('watching');
-    setSecondsRemaining(TOTAL_AD_SECONDS);
+  // Handle start watching ad (attempts real Google H5 Games rewarded ad first, with interactive fallback)
+  const handleStartWatching = async () => {
     adService.recordRewardedAdStart();
     bgmService.pauseTemporarily();
+
+    const h5Result = await adService.requestH5RewardedAd();
+    if (h5Result === 'viewed') {
+      setPhase('rewarded');
+      adService.recordRewardEarned(REWARD_SECONDS);
+      adService.playRewardChime();
+      return;
+    }
+    if (h5Result === 'dismissed') {
+      bgmService.resume();
+      onDeclineOrSkip();
+      return;
+    }
+
+    setPhase('watching');
+    setSecondsRemaining(TOTAL_AD_SECONDS);
 
     // Spawn initial interactive toys for player engagement during the 30s ad
     const initialToys: FloatingToy[] = [
@@ -426,7 +440,7 @@ const GoogleRewardedAdModal: React.FC<GoogleRewardedAdModalProps> = ({
         </div>
       )}
 
-      {/* ---------------- PHASE 3: REWARD UNLOCKED! (+10 SECONDS) ---------------- */}
+      {/* ---------------- PHASE 3: REWARD UNLOCKED! (+15 SECONDS) ---------------- */}
       {phase === 'rewarded' && (
         <div className="bg-[#10121a] text-white p-6 sm:p-8 rounded-3xl max-w-md w-full border border-emerald-500/40 shadow-[0_0_60px_rgba(52,168,83,0.3)] flex flex-col items-center text-center relative overflow-hidden animate-in zoom-in-95 duration-200">
           {/* Confetti & Gold glow */}

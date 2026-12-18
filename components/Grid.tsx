@@ -5,7 +5,7 @@
 
 import React, { useRef, useState, useEffect, useMemo } from 'react';
 import { LevelData, Point, CellType } from '../types';
-import { GAME_CONSTANTS } from '../constants';
+import { GAME_CONSTANTS, getTreatLifetimeMs } from '../constants';
 import Cell from './Cell';
 
 interface GridProps {
@@ -111,9 +111,9 @@ const Grid: React.FC<GridProps> = ({
 
           let expiryMs = 0;
           if (cellType === CellType.TREAT) {
-            expiryMs = GAME_CONSTANTS.TREAT_MIN_LIFETIME_MS + (level.targetCount * GAME_CONSTANTS.TREAT_SCALE_FACTOR_MS);
+            expiryMs = getTreatLifetimeMs(level.stage) + (level.targetCount * GAME_CONSTANTS.TREAT_SCALE_FACTOR_MS);
           } else if (cellType === CellType.YARN) {
-            expiryMs = GAME_CONSTANTS.YARN_MIN_LIFETIME_MS + (level.targetCount * GAME_CONSTANTS.YARN_SCALE_FACTOR_MS);
+            expiryMs = getTreatLifetimeMs(level.stage) + (level.targetCount * GAME_CONSTANTS.YARN_SCALE_FACTOR_MS);
           }
           
           const connections = { up: false, down: false, left: false, right: false };

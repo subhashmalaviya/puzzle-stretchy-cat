@@ -8,4 +8,6 @@ services:
     envVars:
       - key: GEMINI_API_KEY
         sync: false
+      - key: VITE_ADSENSE_BANNER_SLOT_ID
+        sync: false
 

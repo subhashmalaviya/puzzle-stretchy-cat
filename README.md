@@ -20,8 +20,9 @@ An engaging, addictive grid-puzzle game built with React, Vite, and Tailwind CSS
   - Create and join custom room codes (e.g. `CAT-777`).
   - Friends ready-up lobby with synchronized `3.. 2.. 1.. GO!` countdown.
   - Live floating leaderboard HUD displaying players' live ranks, levels, and scores.
-  - **Sudden Death**: When ANY player's timer hits zero, the match terminates for everyone, displaying the winner 👑, podium (🥇, 🥈, 🥉), and rematch option.
+  - **Last-Standing Score Battle**: When a player's timer hits zero, they are eliminated and spectate while remaining players continue; once all players finish, the match ends and displays the winner 👑, podium (🥇, 🥈, 🥉), and rematch option.
 - **Score History & High Score Tracking**: Best score displayed at the top, full history modal with timestamps and stats.
+- **Google AdSense Support**: Serves `/ads.txt` and `/robots.txt`, loads AdSense (`ca-pub-2537898330347192`), and renders a real Display Banner (`<ins class="adsbygoogle">`) when `VITE_ADSENSE_BANNER_SLOT_ID` is set.
 
 ---
 

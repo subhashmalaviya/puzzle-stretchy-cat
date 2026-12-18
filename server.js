@@ -278,6 +278,42 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  // Explicitly serve ads.txt and robots.txt for Google AdSense crawlers (never SPA-fallback)
+  if (url.pathname === '/ads.txt' || url.pathname === '/robots.txt') {
+    const fileName = url.pathname.slice(1);
+    const candidates = [
+      path.join(DIST_DIR, fileName),
+      path.join(__dirname, 'public', fileName),
+      path.join(__dirname, fileName),
+    ];
+    const existingPath = candidates.find(p => {
+      try {
+        return fs.statSync(p).isFile();
+      } catch {
+        return false;
+      }
+    });
+
+    if (existingPath) {
+      fs.readFile(existingPath, (readErr, content) => {
+        if (readErr) {
+          res.statusCode = 404;
+          res.end('Not found');
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'public, max-age=300',
+        });
+        res.end(content);
+      });
+    } else {
+      res.statusCode = 404;
+      res.end('Not found');
+    }
+    return;
+  }
+
   // Serve Static Files from dist/
   let sanitizedPath = path.normalize(url.pathname).replace(/^(\.\.[\/\\])+/, '');
   if (sanitizedPath === '/' || sanitizedPath === '') {

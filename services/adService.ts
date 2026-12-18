@@ -3,17 +3,21 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+const envPubId = (import.meta as any).env?.VITE_ADSENSE_CLIENT_ID || '';
+const envBannerSlotId = (import.meta as any).env?.VITE_ADSENSE_BANNER_SLOT_ID || '';
+
 /**
  * BACKEND GOOGLE ADS CONFIGURATION:
- * Configure your real Google Publisher ID and Ad Unit IDs here.
+ * Configure your real Google Publisher ID and Ad Unit IDs here,
+ * or set VITE_ADSENSE_BANNER_SLOT_ID in your deployment environment.
  */
 export const GOOGLE_ADS_CONFIG = {
   // Your Google AdSense / AdMob Publisher ID:
-  PUBLISHER_ID: 'ca-pub-2537898330347192',
-  // Banner Ad Slot ID:
-  BANNER_SLOT_ID: '1234567890',
-  // Rewarded Video Ad Slot ID:
-  REWARDED_SLOT_ID: '0987654321',
+  PUBLISHER_ID: envPubId || 'ca-pub-2537898330347192',
+  // Real Display Banner Ad Slot ID ("hcat") from AdSense -> Ads -> By ad unit:
+  BANNER_SLOT_ID: envBannerSlotId || '4588457473',
+  // Rewarded Video Ad Slot ID (if using Ad Manager / AdMob):
+  REWARDED_SLOT_ID: '',
   // Mode: 'live' for production Google Ads
   DEFAULT_MODE: 'live' as 'test' | 'live',
   // Reward duration in seconds added to game clock
@@ -183,6 +187,15 @@ class AdService {
     return () => this.listeners.delete(cb);
   }
 
+  public getBannerSlotId(): string {
+    return GOOGLE_ADS_CONFIG.BANNER_SLOT_ID.trim();
+  }
+
+  public hasRealBannerSlot(): boolean {
+    const slot = this.getBannerSlotId();
+    return Boolean(slot && slot !== '1234567890' && /^\d+$/.test(slot));
+  }
+
   public getPublisherId(): string {
     return this.publisherId;
   }
@@ -245,8 +258,9 @@ class AdService {
 
   public loadGoogleAdSenseScript(pubId: string) {
     if (typeof window === 'undefined') return;
-    const existing = document.getElementById('google-adsense-script');
-    if (existing) return;
+    const existingById = document.getElementById('google-adsense-script');
+    const existingBySrc = document.querySelector('script[src*="pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"]');
+    if (existingById || existingBySrc) return;
 
     try {
       const script = document.createElement('script');
@@ -259,6 +273,65 @@ class AdService {
     } catch (e) {
       console.error('[AdService] Failed to load Google AdSense script:', e);
     }
+  }
+
+  /**
+   * Attempts to show a real Google H5 Games Ad Placement rewarded ad (`adBreak`).
+   * Returns 'viewed' if completed, 'dismissed' if closed early, or 'unavailable' if not enabled/ready.
+   */
+  public requestH5RewardedAd(onBeforeAd?: () => void): Promise<'viewed' | 'dismissed' | 'unavailable'> {
+    return new Promise((resolve) => {
+      if (typeof window === 'undefined' || typeof (window as any).adBreak !== 'function') {
+        resolve('unavailable');
+        return;
+      }
+
+      let settled = false;
+      const finish = (status: 'viewed' | 'dismissed' | 'unavailable') => {
+        if (!settled) {
+          settled = true;
+          resolve(status);
+        }
+      };
+
+      const timeout = setTimeout(() => finish('unavailable'), 1500);
+
+      try {
+        (window as any).adBreak({
+          type: 'reward',
+          name: 'extra-time-15s',
+          beforeAd: () => {
+            clearTimeout(timeout);
+            onBeforeAd?.();
+          },
+          beforeReward: (showAdFn: () => void) => {
+            clearTimeout(timeout);
+            showAdFn();
+          },
+          adDismissed: () => {
+            clearTimeout(timeout);
+            finish('dismissed');
+          },
+          adViewed: () => {
+            clearTimeout(timeout);
+            finish('viewed');
+          },
+          adBreakDone: (placementInfo: { breakStatus?: string }) => {
+            clearTimeout(timeout);
+            if (placementInfo?.breakStatus === 'viewed') {
+              finish('viewed');
+            } else if (placementInfo?.breakStatus === 'dismissed') {
+              finish('dismissed');
+            } else {
+              finish('unavailable');
+            }
+          },
+        });
+      } catch {
+        clearTimeout(timeout);
+        finish('unavailable');
+      }
+    });
   }
 
   // --- Sound Synthesis Engine via Web Audio API ---

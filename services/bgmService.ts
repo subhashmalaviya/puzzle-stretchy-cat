@@ -10,6 +10,7 @@
 class BGMService {
   private ctx: AudioContext | null = null;
   private isPlaying = false;
+  private wasPlayingBeforePause = false;
   private isMutedState = false;
   private timerId: any = null;
   private step = 0;
@@ -150,11 +151,31 @@ class BGMService {
 
   public stop() {
     this.isPlaying = false;
+    this.wasPlayingBeforePause = false;
     if (this.timerId) {
       clearInterval(this.timerId);
       this.timerId = null;
     }
     this.notify();
+  }
+
+  public pauseTemporarily() {
+    this.wasPlayingBeforePause = this.isPlaying;
+    this.isPlaying = false;
+    if (this.timerId) {
+      clearInterval(this.timerId);
+      this.timerId = null;
+    }
+    this.notify();
+  }
+
+  public resume() {
+    if (this.wasPlayingBeforePause && !this.isMutedState) {
+      this.wasPlayingBeforePause = false;
+      this.play();
+    } else {
+      this.wasPlayingBeforePause = false;
+    }
   }
 
   public unmute() {

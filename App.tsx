@@ -924,7 +924,7 @@ const App: React.FC = () => {
                 Survivors Competing:
               </div>
               <div className="space-y-1.5 max-h-[140px] overflow-y-auto custom-scrollbar">
-                {Object.values(multiplayerRoom.players)
+                {(Object.values(multiplayerRoom.players) as import('./types').RoomPlayer[])
                   .filter(p => p.status !== 'timeout')
                   .map(p => (
                     <div key={p.id} className="flex items-center justify-between text-xs text-white">

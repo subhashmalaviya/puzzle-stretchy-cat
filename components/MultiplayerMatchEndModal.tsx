@@ -4,7 +4,7 @@
 */
 
 import React from 'react';
-import { RoomState } from '../types';
+import { RoomPlayer, RoomState } from '../types';
 
 interface MultiplayerMatchEndModalProps {
   isOpen: boolean;
@@ -24,7 +24,7 @@ const MultiplayerMatchEndModal: React.FC<MultiplayerMatchEndModalProps> = ({
   if (!isOpen || !room) return null;
 
   const isHost = room.hostId === currentPlayerId;
-  const players = Object.values(room.players).sort((a, b) => {
+  const players: RoomPlayer[] = (Object.values(room.players) as RoomPlayer[]).sort((a, b) => {
     // Winner strictly determined according to their score
     if (b.score !== a.score) return b.score - a.score;
     // Tie-breakers: stage, then level
