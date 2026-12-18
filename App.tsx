@@ -22,7 +22,7 @@ import GoogleAdBanner from './components/GoogleAdBanner';
 import GoogleRewardedAdModal from './components/GoogleRewardedAdModal';
 import multiplayerService from './services/multiplayerService';
 import bgmService from './services/bgmService';
-import adService from './services/adService';
+import adService, { GOOGLE_ADS_CONFIG } from './services/adService';
 import { 
   GAME_CONSTANTS, 
   getStageTotalLevels, 
@@ -80,12 +80,15 @@ const App: React.FC = () => {
 
   // Google Ads Monetization states
   const [isRewardedAdOpen, setIsRewardedAdOpen] = useState(false);
-  const [reviveCount, setReviveCount] = useState(0);
-  const [isBottomAdVisible, setIsBottomAdVisible] = useState(adService.isBottomBannerVisible());
+  const [isBottomAdVisible, setIsBottomAdVisible] = useState(
+    adService.isBottomBannerVisible() && adService.hasRealBannerSlot()
+  );
+  const pendingRewardedShowAdRef = useRef<(() => void) | null>(null);
+  const timeoutHandledRef = useRef(false);
 
   useEffect(() => {
     const unsub = adService.subscribe(() => {
-      setIsBottomAdVisible(adService.isBottomBannerVisible());
+      setIsBottomAdVisible(adService.isBottomBannerVisible() && adService.hasRealBannerSlot());
     });
     return () => unsub();
   }, []);
@@ -354,7 +357,8 @@ const App: React.FC = () => {
     setGameResult(null);
     setIsStageClearOpen(false);
     setIsRewardedAdOpen(false);
-    setReviveCount(0);
+    pendingRewardedShowAdRef.current = null;
+    timeoutHandledRef.current = false;
     setTimeLeft(getStageInitialTime(1));
     collectedMap.current.clear();
     isWinProcessed.current = false;
@@ -527,11 +531,19 @@ const App: React.FC = () => {
     return () => clearInterval(timer);
   }, [hasStarted, gameResult, timeLeft, timerStarted, isPaused]);
 
-  // Google Ads: Player completed the 30s rewarded ad and earned +15 seconds more
-  const handleRewardGranted = (extraSeconds: number = 15) => {
+  // Reset timeout guard whenever time becomes positive
+  useEffect(() => {
+    if (timeLeft !== null && timeLeft > 0) {
+      timeoutHandledRef.current = false;
+    }
+  }, [timeLeft]);
+
+  // Google H5 Rewarded Ad: Player completed real rewarded ad -> +15 seconds more
+  const handleRewardGranted = useCallback((extraSeconds: number = GOOGLE_ADS_CONFIG.REWARD_EXTRA_SECONDS) => {
+    pendingRewardedShowAdRef.current = null;
+    timeoutHandledRef.current = false;
     setIsRewardedAdOpen(false);
     setGameResult(null);
-    setReviveCount(prev => prev + 1);
     setTimeLeft(extraSeconds);
     setTimerStarted(true);
     setMultiplayerToast({
@@ -541,30 +553,53 @@ const App: React.FC = () => {
       timestamp: Date.now()
     });
     setTimeout(() => setMultiplayerToast(null), 3500);
-  };
+  }, []);
 
-  // Google Ads: Player declined or skipped the 30s ad before completion
-  const handleRewardedAdDeclineOrSkip = () => {
+  // Player declined or dismissed the rewarded ad (or no H5 ad available)
+  const handleRewardedAdDeclineOrSkip = useCallback(() => {
+    pendingRewardedShowAdRef.current = null;
     setIsRewardedAdOpen(false);
     recordHistoryRun(gameState.score, stage, levelIndex, 'timeout');
     multiplayerService.updateProgress(gameState.score, stage, levelIndex, 'timeout');
     setGameResult('lose');
-  };
+  }, [gameState.score, stage, levelIndex, recordHistoryRun]);
 
-  // When continuous time runs out in solo mode: offer 30s Google Ad for +10s extra time
+  // When continuous time runs out in solo mode: offer real H5 rewarded ad ONLY if Google has one ready
   useEffect(() => {
-    if (timeLeft === 0 && !gameState.isWon && hasStarted && !isTransitioning && !gameResult && timerStarted) {
+    if (timeLeft === 0 && !gameState.isWon && hasStarted && !isTransitioning && !gameResult && timerStarted && !timeoutHandledRef.current) {
+      timeoutHandledRef.current = true;
       if (multiplayerRoom) {
         recordHistoryRun(gameState.score, stage, levelIndex, 'timeout');
         setTimerStarted(false);
         multiplayerService.reportTimeout(gameState.score, stage, levelIndex);
       } else {
-        // Solo mode: time complete! Pause clock and trigger 30s Google Ad for +10s extra time
         setTimerStarted(false);
-        setIsRewardedAdOpen(true);
+        adService.prepareH5RewardedAd({
+          onBeforeAd: () => {
+            bgmService.pauseTemporarily();
+            setIsRewardedAdOpen(false);
+          },
+          onRewarded: () => {
+            bgmService.resume();
+            adService.recordRewardEarned(GOOGLE_ADS_CONFIG.REWARD_EXTRA_SECONDS);
+            adService.playRewardChime();
+            handleRewardGranted(GOOGLE_ADS_CONFIG.REWARD_EXTRA_SECONDS);
+          },
+          onDismissed: () => {
+            bgmService.resume();
+            handleRewardedAdDeclineOrSkip();
+          },
+        }).then((showAdFn) => {
+          if (showAdFn) {
+            pendingRewardedShowAdRef.current = showAdFn;
+            setIsRewardedAdOpen(true);
+          } else {
+            handleRewardedAdDeclineOrSkip();
+          }
+        });
       }
     }
-  }, [timeLeft, gameState.isWon, hasStarted, isTransitioning, gameResult, timerStarted, gameState.score, stage, levelIndex, recordHistoryRun, multiplayerRoom]);
+  }, [timeLeft, gameState.isWon, hasStarted, isTransitioning, gameResult, timerStarted, gameState.score, stage, levelIndex, recordHistoryRun, multiplayerRoom, handleRewardGranted, handleRewardedAdDeclineOrSkip]);
 
   useEffect(() => { 
     if (hasStarted) initLevel(stage, levelIndex); 
@@ -791,10 +826,6 @@ const App: React.FC = () => {
           onAction={handleFullReset} 
           onOpenHistory={() => setIsHistoryOpen(true)}
           onOpenLeaderboard={multiplayerRoom ? () => setIsMultiplayerOpen(true) : undefined}
-          onWatchAdForExtraTime={!multiplayerRoom ? () => {
-            setGameResult(null);
-            setIsRewardedAdOpen(true);
-          } : undefined}
         />
       )}
 
@@ -968,28 +999,25 @@ const App: React.FC = () => {
         onLeaveRoom={handleLeaveRoomFromMatchEnd}
       />
 
-      {/* Google Ads Mode - Bottom Banner Ad (Runs continuously) */}
-      <GoogleAdBanner 
-        onAdClicked={(camp) => {
-          setMultiplayerToast({
-            id: Math.random().toString(),
-            message: `Opening ${camp.title}...`,
-            type: 'info',
-            timestamp: Date.now()
-          });
-          setTimeout(() => setMultiplayerToast(null), 3000);
-        }}
-      />
+      {/* Google AdSense Display Banner */}
+      <GoogleAdBanner />
 
-      {/* Google Rewarded Ad (30-second Ad -> +15 Seconds Extra Time) */}
+      {/* Google H5 Rewarded Ad Prompt (shown only when Google H5 Games Ads has a real ad ready) */}
       <GoogleRewardedAdModal
         isOpen={isRewardedAdOpen}
         score={gameState.score}
         stage={stage}
         levelId={levelIndex}
-        reviveCount={reviveCount}
-        onRewardGranted={handleRewardGranted}
-        onDeclineOrSkip={handleRewardedAdDeclineOrSkip}
+        onWatchAd={() => {
+          const showAd = pendingRewardedShowAdRef.current;
+          if (showAd) {
+            pendingRewardedShowAdRef.current = null;
+            showAd();
+          } else {
+            handleRewardedAdDeclineOrSkip();
+          }
+        }}
+        onDecline={handleRewardedAdDeclineOrSkip}
       />
     </div>
   );

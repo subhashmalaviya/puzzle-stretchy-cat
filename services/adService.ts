@@ -32,94 +32,6 @@ export interface AdStats {
   estimatedEarnings: number; // in USD based on industry eCPM
 }
 
-export interface AdCampaign {
-  id: string;
-  title: string;
-  tagline: string;
-  advertiser: string;
-  rating: number;
-  downloads: string;
-  badge: string;
-  ctaText: string;
-  iconEmoji: string;
-  color: string;
-  bgGradient: string;
-  description: string;
-}
-
-export const AD_CAMPAIGNS: AdCampaign[] = [
-  {
-    id: 'google-play-pass',
-    title: 'Google Play Pass',
-    tagline: 'Access 1,000+ top games with ZERO ads & in-app purchases',
-    advertiser: 'Google Play',
-    rating: 4.9,
-    downloads: '50M+',
-    badge: 'Special Offer',
-    ctaText: 'Claim 1 Month Free',
-    iconEmoji: '🎮',
-    color: '#4285F4',
-    bgGradient: 'from-blue-900/60 via-indigo-950/80 to-black',
-    description: 'Enjoy unlimited gaming without any paywalls or ads. Includes top puzzle & casual hits!'
-  },
-  {
-    id: 'cat-paradise-3d',
-    title: 'Cat Paradise: Cozy Island 3D',
-    tagline: 'Build the ultimate cat sanctuary! Rescue kittens & solve puzzles',
-    advertiser: 'Purrfect Games Studio',
-    rating: 4.8,
-    downloads: '10M+',
-    badge: 'Editors\' Choice',
-    ctaText: 'Install Free',
-    iconEmoji: '🐱',
-    color: '#34A853',
-    bgGradient: 'from-emerald-900/60 via-teal-950/80 to-black',
-    description: 'Stretch, cuddle, and feed over 100 breeds of fluffy cats in breathtaking 3D.'
-  },
-  {
-    id: 'pixel-9-pro',
-    title: 'Google Pixel 9 Pro',
-    tagline: 'The smartphone built for Gemini AI. Pro photography & speed',
-    advertiser: 'Google Store',
-    rating: 4.9,
-    downloads: 'Hardware',
-    badge: 'New Flagship',
-    ctaText: 'Explore Pixel 9 Pro',
-    iconEmoji: '📱',
-    color: '#EA4335',
-    bgGradient: 'from-rose-900/60 via-pink-950/80 to-black',
-    description: 'Transform your photos with Magic Editor and experience advanced AI anywhere.'
-  },
-  {
-    id: 'gemini-advanced',
-    title: 'Google Gemini Advanced',
-    tagline: 'Next-gen multimodal AI for coding, writing, and creative ideas',
-    advertiser: 'Google AI',
-    rating: 4.9,
-    downloads: 'Web & Mobile',
-    badge: 'Trending AI',
-    ctaText: 'Try with 2TB Cloud',
-    iconEmoji: '✨',
-    color: '#FBBC04',
-    bgGradient: 'from-amber-900/60 via-orange-950/80 to-black',
-    description: 'Supercharge your coding and reasoning with ultra-fast AI responses and 1M token context.'
-  },
-  {
-    id: 'super-puzzle-quest',
-    title: 'Puzzle Quest: Cat Brain IQ',
-    tagline: 'Can you reach IQ 160? 2,000+ mind-bending line puzzles',
-    advertiser: 'Logic Spark Labs',
-    rating: 4.7,
-    downloads: '5M+',
-    badge: 'Brain Teaser',
-    ctaText: 'Play Instantly',
-    iconEmoji: '🧩',
-    color: '#A142F4',
-    bgGradient: 'from-purple-900/60 via-violet-950/80 to-black',
-    description: 'Test your spatial problem-solving skills across hundreds of labyrinth stages!'
-  }
-];
-
 class AdService {
   private publisherId: string;
   private mode: 'test' | 'live';
@@ -276,60 +188,72 @@ class AdService {
   }
 
   /**
-   * Attempts to show a real Google H5 Games Ad Placement rewarded ad (`adBreak`).
-   * Returns 'viewed' if completed, 'dismissed' if closed early, or 'unavailable' if not enabled/ready.
+   * Probes Google H5 Games Ad Placement API (`adBreak({ type: 'reward' })`).
+   * Resolves with a `showAd()` trigger ONLY when Google actually has a real rewarded ad ready;
+   * otherwise resolves with `null` (never falls back to fake ads).
    */
-  public requestH5RewardedAd(onBeforeAd?: () => void): Promise<'viewed' | 'dismissed' | 'unavailable'> {
+  public prepareH5RewardedAd(callbacks: {
+    onBeforeAd?: () => void;
+    onRewarded: () => void;
+    onDismissed: () => void;
+  }): Promise<(() => void) | null> {
     return new Promise((resolve) => {
       if (typeof window === 'undefined' || typeof (window as any).adBreak !== 'function') {
-        resolve('unavailable');
+        resolve(null);
         return;
       }
 
-      let settled = false;
-      const finish = (status: 'viewed' | 'dismissed' | 'unavailable') => {
-        if (!settled) {
-          settled = true;
-          resolve(status);
+      let promptResolved = false;
+      let rewardTriggered = false;
+      let adStarted = false;
+
+      const finishPrompt = (showAd: (() => void) | null) => {
+        if (!promptResolved) {
+          promptResolved = true;
+          resolve(showAd);
         }
       };
 
-      const timeout = setTimeout(() => finish('unavailable'), 1500);
+      const timeout = setTimeout(() => finishPrompt(null), 800);
 
       try {
         (window as any).adBreak({
           type: 'reward',
           name: 'extra-time-15s',
           beforeAd: () => {
-            clearTimeout(timeout);
-            onBeforeAd?.();
+            adStarted = true;
+            callbacks.onBeforeAd?.();
           },
           beforeReward: (showAdFn: () => void) => {
             clearTimeout(timeout);
-            showAdFn();
+            finishPrompt(() => {
+              this.recordRewardedAdStart();
+              showAdFn();
+            });
           },
           adDismissed: () => {
-            clearTimeout(timeout);
-            finish('dismissed');
+            if (!rewardTriggered) {
+              callbacks.onDismissed();
+            }
           },
           adViewed: () => {
-            clearTimeout(timeout);
-            finish('viewed');
+            rewardTriggered = true;
+            callbacks.onRewarded();
           },
           adBreakDone: (placementInfo: { breakStatus?: string }) => {
             clearTimeout(timeout);
-            if (placementInfo?.breakStatus === 'viewed') {
-              finish('viewed');
-            } else if (placementInfo?.breakStatus === 'dismissed') {
-              finish('dismissed');
-            } else {
-              finish('unavailable');
+            if (!promptResolved) {
+              finishPrompt(null);
+              return;
+            }
+            if (adStarted && !rewardTriggered && placementInfo?.breakStatus !== 'viewed') {
+              callbacks.onDismissed();
             }
           },
         });
       } catch {
         clearTimeout(timeout);
-        finish('unavailable');
+        finishPrompt(null);
       }
     });
   }
